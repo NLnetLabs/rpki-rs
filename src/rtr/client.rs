@@ -122,6 +122,9 @@ pub struct Client<Sock, Target> {
     /// If this is `None`, we do a reset query next.
     state: Option<State>,
 
+    /// The state of an update that hasn’t been applied yet.
+    pending_state: Option<State>,
+
     /// The RTR version to use.
     ///
     /// If this is `None` we haven’t spoken with the server yet. In this
@@ -183,6 +186,7 @@ impl<Sock, Target> Client<Sock, Target> {
     ) -> Self {
         Client {
             sock, target, state,
+            pending_state: None,
             version: None,
             initial_version: cmp::min(initial_version, MAX_VERSION),
             timing: Timing::default(),
@@ -208,7 +212,8 @@ impl<Sock, Target> Client<Sock, Target> {
     /// Returns the current state of the session.
     ///
     /// The method will return `None` if there hasn’t been initial state and
-    /// there has not been any converstation with the server yet.
+    /// there has not been any converstation with the server yet. The state
+    /// only advances after an update has been applied successfully.
     pub fn state(&self) -> Option<State> {
         self.state
     }
@@ -354,7 +359,7 @@ where
                 }
                 Err(end) => {
                     self.check_version(end.version())?;
-                    self.state = Some(end.state());
+                    self.pending_state = Some(end.state());
                     if let Some(timing) = end.timing() {
                         self.timing = timing
                     }
@@ -422,7 +427,7 @@ where
                 }
                 Err(end) => {
                     self.check_version(end.version())?;
-                    self.state = Some(end.state());
+                    self.pending_state = Some(end.state());
                     if let Some(timing) = end.timing() {
                         self.timing = timing
                     }
@@ -437,11 +442,15 @@ where
     pub async fn apply(
         &mut self, update: Target::Update
     ) -> Result<(), io::Error> {
+        let pending_state = self.pending_state.take();
         if let Err(err) = self.target.apply(update, self.timing) {
             self.send_error(err).await?;
             Err(io::Error::other(""))
         }
         else {
+            if let Some(state) = pending_state {
+                self.state = Some(state);
+            }
             Ok(())
         }
     }
@@ -682,3 +691,122 @@ impl fmt::Display for PayloadError {
 
 impl error::Error for PayloadError { }
 
+
+#[cfg(test)]
+mod test {
+    use std::net::Ipv4Addr;
+
+    use tokio::io::{duplex, AsyncWriteExt};
+
+    use super::*;
+    use super::super::state::Serial;
+
+    const SESSION: u16 = 0x1111;
+
+    struct TestTarget {
+        fail_apply: bool,
+    }
+
+    impl PayloadTarget for TestTarget {
+        type Update = Vec<(Action, Payload)>;
+
+        fn start(&mut self, _reset: bool) -> Self::Update {
+            Vec::new()
+        }
+
+        fn apply(
+            &mut self, _update: Self::Update, _timing: Timing
+        ) -> Result<(), PayloadError> {
+            if self.fail_apply {
+                Err(PayloadError::Internal)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn response(state: State) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(pdu::CacheResponse::new(2, state).as_ref());
+        bytes.extend_from_slice(
+            pdu::Ipv4Prefix::new(
+                2, 1, 24, 24, Ipv4Addr::new(203, 0, 113, 0), 64512.into()
+            ).as_ref()
+        );
+        bytes.extend_from_slice(
+            pdu::EndOfData::new(2, state, Timing::default()).as_ref()
+        );
+        bytes
+    }
+
+    async fn client_with_response(
+        response_state: State,
+        initial_state: Option<State>,
+        fail_apply: bool,
+    ) -> (Client<tokio::io::DuplexStream, TestTarget>, tokio::io::DuplexStream) {
+        let (client_sock, mut server_sock) = duplex(1024);
+        server_sock.write_all(&response(response_state)).await.unwrap();
+        let client = Client::new(
+            client_sock,
+            TestTarget { fail_apply },
+            initial_state,
+        );
+        (client, server_sock)
+    }
+
+    fn assert_state(client_state: Option<State>, session: u16, serial: u32) {
+        let state = client_state.expect("client state");
+        assert_eq!(state.session(), session);
+        assert_eq!(u32::from(state.serial()), serial);
+    }
+
+    #[tokio::test]
+    async fn failed_reset_apply_does_not_advance_state() {
+        let response_state = State::from_parts(SESSION, Serial::from(1));
+        let (mut client, _server_sock) = client_with_response(response_state, None, true).await;
+
+        let update = client.update().await.unwrap();
+        assert!(client.apply(update).await.is_err());
+
+        assert!(client.state().is_none());
+    }
+
+    #[tokio::test]
+    async fn successful_reset_apply_advances_state() {
+        let response_state = State::from_parts(SESSION, Serial::from(1));
+        let (mut client, _server_sock) = client_with_response(response_state, None, false).await;
+
+        let update = client.update().await.unwrap();
+        client.apply(update).await.unwrap();
+
+        assert_state(client.state(), SESSION, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_serial_apply_does_not_advance_state() {
+        let initial_state = State::from_parts(SESSION, Serial::from(0));
+        let response_state = State::from_parts(SESSION, Serial::from(1));
+        let (mut client, _server_sock) = client_with_response(
+            response_state, Some(initial_state), true
+        ).await;
+
+        let update = client.update().await.unwrap();
+        assert!(client.apply(update).await.is_err());
+
+        assert_state(client.state(), SESSION, 0);
+    }
+
+    #[tokio::test]
+    async fn successful_serial_apply_advances_state() {
+        let initial_state = State::from_parts(SESSION, Serial::from(0));
+        let response_state = State::from_parts(SESSION, Serial::from(1));
+        let (mut client, _server_sock) = client_with_response(
+            response_state, Some(initial_state), false
+        ).await;
+
+        let update = client.update().await.unwrap();
+        client.apply(update).await.unwrap();
+
+        assert_state(client.state(), SESSION, 1);
+    }
+}
