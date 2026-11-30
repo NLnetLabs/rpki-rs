@@ -452,9 +452,16 @@ impl FileAndHash<Bytes, Bytes> {
     /// (UNDERSCORE), followed by a single . (DOT), followed by a three letter 
     /// extension.  The extension MUST be one of those enumerated in the "RPKI 
     /// Repository Name Schemes" registry maintained by IANA
+    /// 
+    /// We also check that the file name is not too long (not in the RFC, but
+    /// it causes crashes elsewhere in Routinator if it is)
     fn validate_file_name(name: &[u8]) -> Result<(), &'static str> {
         fn valid_rfc9286_character(c: u8) -> bool {
             c == b'-' || c == b'_' || c.is_ascii_alphanumeric()
+        }
+
+        if name.len() >= 256 {
+            return Err("manifest file name too long");
         }
 
         let Some(dot_idx) = name.iter().position(|ch| *ch == b'.') else {
