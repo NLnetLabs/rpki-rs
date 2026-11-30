@@ -8,9 +8,18 @@ New
 
 Improvements
 
+* Added a check to the manifest file name check that rejects names longer
+  than 255 bytes. ([#410])
+
 Bug fixes
 
+* Fixed hash implementation of `uri::Rsync` to consider the full path.
+  ([#409])
+
 Other changes
+
+[#409]: https://github.com/NLnetLabs/rpki-rs/pull/409
+[#410]: https://github.com/NLnetLabs/rpki-rs/pull/410
 
 
 ## 0.20.1
