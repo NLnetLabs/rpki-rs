@@ -499,7 +499,7 @@ impl hash::Hash for Rsync {
         for ch in &self.bytes[..self.module_start] {
             ch.to_ascii_lowercase().hash(state)
         }
-        self.bytes[self.module_start].hash(state)
+        self.bytes[self.module_start..].hash(state)
     }
 }
 
