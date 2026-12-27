@@ -187,12 +187,9 @@ impl ValidationOutputFilters {
 
     /// Returns whether the given payload item should be dropped.
     pub fn drop_payload(&self, payload: &rtr::Payload) -> bool {
-        for prefix in &self.prefix {
-            if prefix.drop_payload(payload) {
-                return true
-            }
-        }
-        false
+        self.prefix.iter().any(|item| item.drop_payload(payload))
+        || self.bgpsec.iter().any(|item| item.drop_payload(payload))
+        || self.aspa.iter().flatten().any(|item| item.drop_payload(payload))
     }
 }
 
@@ -260,6 +257,7 @@ impl PrefixFilter {
 // serde doesn’t allow enums to be flattened. So we will have to allow empty
 // filters unless we want to do our own Deserialize impl. Which we don’t.
 #[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BgpsecFilter {
     /// The Subject Key Identifier of the certificate to be removed.
     #[serde(rename = "SKI")]
@@ -1346,6 +1344,45 @@ mod test {
             SlurmFile::from_str(&full_slurm().to_string_pretty()).unwrap(),
             full_slurm()
         )
+    }
+
+    #[test]
+    fn filters_drop_payload() {
+        use crate::rtr::pdu::ProviderAsns;
+
+        let ski = KeyIdentifier::from([1u8; 20]);
+        let router_key = |asn| rtr::Payload::router_key(
+            ski, Asn::from_u32(asn),
+            RouterKeyInfo::new(Bytes::from_static(b"foo")).unwrap()
+        );
+        let aspa = |asn| rtr::Payload::aspa(
+            Asn::from_u32(asn), ProviderAsns::empty()
+        );
+
+        let mut filters = ValidationOutputFilters::new(
+            [], [BgpsecFilter::new(Some(ski), Some(Asn::from_u32(1)), None)]
+        );
+        assert!(filters.drop_payload(&router_key(1)));
+        assert!(!filters.drop_payload(&router_key(2)));
+        assert!(!filters.drop_payload(&aspa(1)));
+
+        filters.aspa = Some(
+            vec![AspaFilter::new(Some(Asn::from_u32(1)), None)]
+        );
+        assert!(filters.drop_payload(&aspa(1)));
+        assert!(!filters.drop_payload(&aspa(2)));
+    }
+
+    #[test]
+    fn bgpsec_filter_rejects_unknown_fields() {
+        assert!(
+            serde_json::from_str::<BgpsecFilter>(r#"{"asn": 1}"#).is_ok()
+        );
+        assert!(
+            serde_json::from_str::<BgpsecFilter>(
+                r#"{"asn": 1, "ski": "Zm9v"}"#
+            ).is_err()
+        );
     }
 
     #[test]
