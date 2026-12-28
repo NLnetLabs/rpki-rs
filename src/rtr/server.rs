@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::broadcast;
 use tokio::task::spawn;
 use super::pdu;
-use super::payload::{Action, PayloadRef, Timing};
+use super::payload::{Action, Payload, Timing};
 use super::state::State;
 
 
@@ -56,10 +56,10 @@ const MAX_VERSION_ERROR: &str
 /// [`timing`]: #method.timing
 pub trait PayloadSource: Clone + Sync + Send + 'static {
     /// An iterator over the complete set of VRPs.
-    type Set: PayloadSet;
+    type Set<'a>: PayloadSet<'a> + 'a;
 
     /// An iterator over a difference between two sets of VRPs.
-    type Diff: PayloadDiff;
+    type Diff<'a>: PayloadDiff<'a> + 'a;
 
     /// Returns whether the source is ready to serve data.
     fn ready(&self) -> bool;
@@ -70,29 +70,35 @@ pub trait PayloadSource: Clone + Sync + Send + 'static {
     fn notify(&self) -> State;
 
     /// Returns the current state and an iterator over the full set of VRPs.
-    fn full(&self) -> (State, Self::Set);
+    fn full(&self) -> (State, Self::Set<'_>);
 
     /// Returns the current state and an iterator over differences in VPRs.
     ///
     /// The difference is between the state given in `state` and the current
     /// state. If the source cannot provide this difference, for instance
     /// because the serial is too old, it returns `None` instead.
-    fn diff(&self, state: State) -> Option<(State, Self::Diff)>;
+    fn diff(&self, state: State) -> Option<(State, Self::Diff<'_>)>;
 
     /// Returns the timing information for the current state.
     fn timing(&self) -> Timing;
 }
 
 /// A type providing access to a complete payload set.
-pub trait PayloadSet: Sync + Send + 'static {
+pub trait PayloadSet<'a>: Send {
+    type SetIter<'i>: Iterator<Item = &'i Payload> + Send + 'i
+    where Self: 'i;
+
     /// Returns the next element in the payload set.
-    fn next(&mut self) -> Option<PayloadRef<'_>>;
+    fn iter_set(&self) -> Self::SetIter<'_>;
 }
 
 /// A type providing access to a diff between payload sets.
-pub trait PayloadDiff: Sync + Send + 'static {
-    /// Returns the next element in the diff.
-    fn next(&mut self) -> Option<(PayloadRef<'_>, Action)>;
+pub trait PayloadDiff<'a>: Send {
+    type DiffIter<'i>: Iterator<Item = (&'i Payload, Action)> + Send + 'i
+    where Self: 'i;
+
+    /// Returns the next element in the payload set.
+    fn iter_diff(&self) -> Self::DiffIter<'_>;
 }
 
 
@@ -394,12 +400,12 @@ impl<Sock: Socket, Source: PayloadSource> Connection<Sock, Source> {
             ).write(&mut self.sock).await;
         }
         match self.source.diff(state) {
-            Some((state, mut diff)) => {
+            Some((state, diff)) => {
                 debug!("RTR server: source has a diff");
                 pdu::CacheResponse::new(
                     self.version(), state,
                 ).write(&mut self.sock).await?;
-                while let Some((payload, action)) = diff.next() {
+                for (payload, action) in diff.iter_diff() {
                     if let Some(pdu) = pdu::Payload::new_if_supported(
                         self.version(), action.into_flags(), payload
                     ) {
@@ -433,11 +439,11 @@ impl<Sock: Socket, Source: PayloadSource> Connection<Sock, Source> {
                 self.version(), 2, "", b"Running initial validation"
             ).write(&mut self.sock).await;
         }
-        let (state, mut iter) = self.source.full();
+        let (state, set) = self.source.full();
         pdu::CacheResponse::new(
             self.version(), state
         ).write(&mut self.sock).await?;
-        while let Some(payload) = iter.next() {
+        for payload in set.iter_set() {
             if let Some(pdu) = pdu::Payload::new_if_supported(
                 self.version(), Action::Announce.into_flags(), payload
             ) {

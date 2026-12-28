@@ -1075,9 +1075,9 @@ pub enum Payload {
 
 impl Payload {
     /// Creates a payload PDU for the given payload.
-    pub fn new(version: u8, flags: u8, payload: payload::PayloadRef) -> Self {
+    pub fn new(version: u8, flags: u8, payload: &payload::Payload) -> Self {
         match payload {
-            payload::PayloadRef::Origin(origin) => {
+            payload::Payload::Origin(origin) => {
                 match origin.prefix.addr() {
                     IpAddr::V4(addr) => {
                         Payload::V4(Ipv4Prefix::new(
@@ -1101,7 +1101,7 @@ impl Payload {
                     }
                 }
             }
-            payload::PayloadRef::RouterKey(key) => {
+            payload::Payload::RouterKey(key) => {
                 Payload::RouterKey(RouterKey::new(
                     version, flags,
                     key.key_identifier.into(),
@@ -1109,7 +1109,7 @@ impl Payload {
                     key.key_info.clone()
                 ))
             }
-            payload::PayloadRef::Aspa(aspa) => {
+            payload::Payload::Aspa(aspa) => {
                 Payload::Aspa(Aspa::new(
                     version, flags, aspa.customer, aspa.providers.clone(),
                 ))
@@ -1119,12 +1119,12 @@ impl Payload {
 
     /// Creates a payload PDU if it is supported in the given version.
     pub fn new_if_supported(
-        version: u8, flags: u8, payload: payload::PayloadRef
+        version: u8, flags: u8, payload: &payload::Payload
     ) -> Option<Self> {
         let min_version = match payload {
-            payload::PayloadRef::Origin(_) => 0,
-            payload::PayloadRef::RouterKey(_) => 1,
-            payload::PayloadRef::Aspa(_) => 2,
+            payload::Payload::Origin(_) => 0,
+            payload::Payload::RouterKey(_) => 1,
+            payload::Payload::Aspa(_) => 2,
         };
         if min_version > version {
             None
