@@ -9,6 +9,7 @@
 use std::{cmp, borrow, error, fmt, io, mem, ops, slice};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use bytes::Bytes;
+use itertools::Itertools;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::resources::addr::{MaxLenPrefix, Prefix};
 use crate::resources::asn::Asn;
@@ -979,6 +980,9 @@ impl ProviderAsns {
     /// The maximum number of provider ASNs.
     pub const MAX_COUNT: usize = 16380;
 
+    /// The provider ASN containing only AS 0.
+    pub const AS0: Self = ProviderAsns(Bytes::from_static(b"\0\0\0\0"));
+
     /// Returns an empty value.
     pub fn empty() -> Self {
         Self(Bytes::new())
@@ -1001,6 +1005,23 @@ impl ProviderAsns {
             Ok(())
         })?;
         Ok(ProviderAsns(providers.into()))
+    }
+
+    /// Merges to provider ASN sets.
+    ///
+    /// This will only work correctly if both sets are sorted.
+    ///
+    /// The method correctly handles provider sets that consist of AS0 only.
+    pub fn merge(&self, other: &Self) -> Result<Self, ProviderAsnsError> {
+        if *self == Self::AS0 {
+            return Ok(other.clone())
+        }
+        if *other == Self::AS0 {
+            return Ok(self.clone())
+        }
+        Self::try_from_iter(
+            self.iter().merge(other.iter()).dedup()
+        )
     }
 
     pub fn asn_count(&self) -> u16 {
