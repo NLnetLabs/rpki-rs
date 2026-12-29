@@ -25,6 +25,7 @@ aws-lc-rs       = { version = "1.16.2", optional = true }
 bcder           = { version = "0.7.7", optional = true }
 chrono          = { version = "0.4.35", optional = true, features = [ "serde" ] }
 futures-util    = { version = "0.3", optional = true }
+itertools       = { version = "0.16", optional = true }
 log             = { version = "0.4.7", optional = true }
 num-bigint      = { version = "0.4.6", optional = true }
 quick-xml       = { version = "0.42.0", optional = true }
@@ -61,7 +62,7 @@ ca         = [ "repository", "serde-support", "rrdp", "dep:log", "dep:chrono" ]
 crypto     = [ "bcder", "aws-lc-rs" ]
 repository = [ "bcder", "crypto", "dep:log", "dep:chrono" ]
 rrdp       = [ "xml", "aws-lc-rs", "dep:log", "dep:uuid" ]
-rtr        = [ "futures-util", "tokio", "dep:log" ]
+rtr        = [ "futures-util", "dep:itertools", "tokio", "dep:log" ]
 slurm      = [ "rtr", "serde-support", "serde_json" ]
 
 # Feature that provides compatibility with (technically incorrect) objects

@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::broadcast;
 use tokio::task::spawn;
 use super::pdu;
-use super::payload::{Action, Payload, Timing};
+use super::payload::{Action, PayloadRef, Timing};
 use super::state::State;
 
 
@@ -85,7 +85,7 @@ pub trait PayloadSource: Clone + Sync + Send + 'static {
 
 /// A type providing access to a complete payload set.
 pub trait PayloadSet<'a>: Send {
-    type SetIter<'i>: Iterator<Item = &'i Payload> + Send + 'i
+    type SetIter<'i>: Iterator<Item = PayloadRef<'i>> + Send + 'i
     where Self: 'i;
 
     /// Returns the next element in the payload set.
@@ -94,7 +94,7 @@ pub trait PayloadSet<'a>: Send {
 
 /// A type providing access to a diff between payload sets.
 pub trait PayloadDiff<'a>: Send {
-    type DiffIter<'i>: Iterator<Item = (&'i Payload, Action)> + Send + 'i
+    type DiffIter<'i>: Iterator<Item = (PayloadRef<'i>, Action)> + Send + 'i
     where Self: 'i;
 
     /// Returns the next element in the payload set.
