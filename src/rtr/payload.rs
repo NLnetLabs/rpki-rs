@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::crypto::keys::KeyIdentifier;
 use crate::resources::addr::MaxLenPrefix;
 use crate::resources::asn::Asn;
-use super::pdu::{ProviderAsns, RouterKeyInfo};
+use super::pdu::{ProviderAsns, ProviderAsnsError, RouterKeyInfo};
 
 
 //------------ RouteOrigin ---------------------------------------------------
@@ -151,6 +151,13 @@ impl Aspa {
     /// Returns a new ASPA with an empty provider set.
     pub fn withdraw(&self) -> Self {
         Self::new(self.customer, ProviderAsns::empty())
+    }
+
+    pub fn merge(&self, other: &Self) -> Result<Self, ProviderAsnsError> {
+        Ok(Self {
+            customer: self.customer,
+            providers: self.providers.merge(&other.providers)?,
+        })
     }
 }
 
